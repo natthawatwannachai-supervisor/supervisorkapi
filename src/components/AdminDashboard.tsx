@@ -3,18 +3,26 @@ import {
   FileSpreadsheet, ExternalLink, RefreshCw, Printer, Search, 
   Filter, Edit3, Trash2, ShieldCheck, LogOut, CheckCircle2, 
   Calendar, Clock, User, School, BookOpen, Layers, Users, 
-  Sparkles, ArrowUpDown, Plus, AlertCircle 
+  Sparkles, ArrowUpDown, Plus, AlertCircle, Database
 } from 'lucide-react';
 import { SupervisionBooking, MentorInfo } from '../types';
 import { EditBookingModal } from './EditBookingModal';
 import { PrintPdfModal } from './PrintPdfModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { GoogleSheetsManager } from './GoogleSheetsManager';
+import { SupabaseManager } from './SupabaseManager';
 import { 
   fetchBookingsFromAnySource, 
   overwriteAllBookingsInGoogleSheet,
   SheetInfo 
 } from '../services/googleSheetsService';
+import { 
+  fetchBookingsFromSupabase, 
+  updateBookingInSupabase, 
+  deleteBookingFromSupabase, 
+  subscribeToSupabaseBookings, 
+  isSupabaseConfigured 
+} from '../services/supabaseClient';
 
 interface AdminDashboardProps {
   mentor: MentorInfo;
@@ -43,6 +51,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
   const [isSheetsManagerOpen, setIsSheetsManagerOpen] = useState(false);
+  const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
+  const [isSupabaseConnected, setIsSupabaseConnected] = useState<boolean>(() => isSupabaseConfigured());
 
   // Delete Modal State
   const [bookingToDelete, setBookingToDelete] = useState<SupervisionBooking | null>(null);
@@ -53,44 +63,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [sheetUrl, setSheetUrl] = useState<string | null>(() => localStorage.getItem('kapibarian_sheet_url'));
   const [sheetId, setSheetId] = useState<string | null>(() => localStorage.getItem('kapibarian_sheet_id'));
 
-  // Load Bookings from LocalStorage & Google Sheets
+  // Load Bookings from Supabase (Primary Cloud), Google Sheets, & LocalStorage
   const loadBookings = async (silent = false) => {
     if (!silent) setIsRefreshing(true);
 
     try {
-      // 1. Get from LocalStorage
+      // 1. Check if Supabase is configured
+      const supabaseActive = isSupabaseConfigured();
+      setIsSupabaseConnected(supabaseActive);
+
+      let fetchedFromSupabase: SupervisionBooking[] = [];
+      if (supabaseActive) {
+        try {
+          fetchedFromSupabase = await fetchBookingsFromSupabase();
+        } catch (sbErr) {
+          console.warn('Supabase fetch warning:', sbErr);
+        }
+      }
+
+      // 2. Get from LocalStorage
       const localData: SupervisionBooking[] = JSON.parse(
         localStorage.getItem('kapibarian_bookings') || '[]'
       );
       
       let merged = [...localData];
 
-      // 2. Fetch from Google Sheets / Apps Script (Multi-Source GViz, CSV, GAS, OAuth)
-      const sheetResult = await fetchBookingsFromAnySource();
-
-      if (sheetResult.bookings && sheetResult.bookings.length > 0) {
-        const map = new Map<string, SupervisionBooking>();
-        
-        // Add existing local bookings
-        localData.forEach((b) => {
-          const key = `${b.sessionNumber}_${b.fullName}_${b.supervisionDate}_${b.supervisionTime}`;
-          map.set(key, b);
-        });
-
-        // Add/update from Google Sheet
-        sheetResult.bookings.forEach((b) => {
-          const key = `${b.sessionNumber}_${b.fullName}_${b.supervisionDate}_${b.supervisionTime}`;
-          map.set(key, b);
-        });
-
-        merged = Array.from(map.values());
+      if (fetchedFromSupabase.length > 0) {
+        // If Supabase returned data, Supabase is the primary Cloud source of truth
+        merged = fetchedFromSupabase;
         localStorage.setItem('kapibarian_bookings', JSON.stringify(merged));
+      } else {
+        // 3. Fallback: Fetch from Google Sheets / Apps Script (Multi-Source GViz, CSV, GAS, OAuth)
+        const sheetResult = await fetchBookingsFromAnySource();
+
+        if (sheetResult.bookings && sheetResult.bookings.length > 0) {
+          const map = new Map<string, SupervisionBooking>();
+          
+          // Add existing local bookings
+          localData.forEach((b) => {
+            const key = `${b.sessionNumber}_${b.fullName}_${b.supervisionDate}_${b.supervisionTime}`;
+            map.set(key, b);
+          });
+
+          // Add/update from Google Sheet
+          sheetResult.bookings.forEach((b) => {
+            const key = `${b.sessionNumber}_${b.fullName}_${b.supervisionDate}_${b.supervisionTime}`;
+            map.set(key, b);
+          });
+
+          merged = Array.from(map.values());
+          localStorage.setItem('kapibarian_bookings', JSON.stringify(merged));
+        }
       }
 
       setBookings(merged);
       if (!silent) {
-        if (sheetResult.source !== 'none') {
-          setStatusMessage(`ซิงค์ข้อมูลเรียลไทม์จาก ${sheetResult.source} สำเร็จ (${merged.length} รายการ)`);
+        if (supabaseActive && fetchedFromSupabase.length > 0) {
+          setStatusMessage(`ซิงค์ข้อมูลเรียลไทม์จาก Supabase Cloud Database สำเร็จ (${merged.length} รายการ)`);
         } else {
           setStatusMessage('อัปเดตข้อมูลเรียลไทม์เรียบร้อยแล้ว');
         }
@@ -120,12 +149,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setSheetUrl(localStorage.getItem('kapibarian_sheet_url'));
     setSheetId(localStorage.getItem('kapibarian_sheet_id'));
 
-    // Real-time polling every 15 seconds
+    // Real-time Supabase subscription
+    const unsubscribeSupabase = subscribeToSupabaseBookings(() => {
+      loadBookings(true);
+    });
+
+    // Real-time polling every 12 seconds as fallback
     const interval = setInterval(() => {
       loadBookings(true);
-    }, 15000);
+    }, 12000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      if (unsubscribeSupabase) {
+        unsubscribeSupabase();
+      }
+    };
   }, []);
 
   // Filter and Sort
@@ -179,7 +218,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setIsEditModalOpen(false);
     setEditingBooking(null);
 
-    // Sync back to Google Sheet if connected
+    // 1. Update in Supabase Cloud
+    if (isSupabaseConfigured()) {
+      try {
+        await updateBookingInSupabase(updatedBooking);
+      } catch (sbErr) {
+        console.warn('Update in Supabase warning:', sbErr);
+      }
+    }
+
+    // 2. Sync back to Google Sheet if connected
     const token = localStorage.getItem('kapibarian_oauth_token');
     const sId = localStorage.getItem('kapibarian_sheet_id');
     if (token && sId) {
@@ -216,6 +264,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setBookings(updated);
       localStorage.setItem('kapibarian_bookings', JSON.stringify(updated));
 
+      // 1. Delete from Supabase Cloud
+      if (isSupabaseConfigured() && bookingToDelete.id) {
+        try {
+          await deleteBookingFromSupabase(bookingToDelete.id);
+        } catch (sbErr) {
+          console.warn('Delete in Supabase warning:', sbErr);
+        }
+      }
+
+      // 2. Sync delete to Google Sheet if connected
       const token = localStorage.getItem('kapibarian_oauth_token');
       const sId = localStorage.getItem('kapibarian_sheet_id');
       if (token && sId) {
@@ -271,19 +329,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Header Action Buttons */}
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
           
+          {/* Supabase Cloud Database Button (Primary Real-time Sync) */}
+          <button
+            type="button"
+            onClick={() => setIsSupabaseModalOpen(true)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer border ${
+              isSupabaseConnected
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500/40 shadow-emerald-600/20'
+                : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white border-emerald-500 shadow-md shadow-emerald-600/20 ring-2 ring-emerald-400/30'
+            }`}
+            title="ตั้งค่าและซิงค์ฐานข้อมูล Supabase Cloud Database"
+          >
+            <Database className="w-4 h-4 text-emerald-200" />
+            <span>{isSupabaseConnected ? 'ฐานข้อมูล Supabase (เชื่อมแล้ว)' : '⚡ เชื่อมต่อ Supabase DB'}</span>
+          </button>
+
           {/* View / Manage Google Sheet Button */}
           <button
             type="button"
             onClick={() => setIsSheetsManagerOpen(!isSheetsManagerOpen)}
             className={`px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer border ${
               sheetUrl
-                ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500/40 shadow-emerald-600/20'
-                : 'bg-slate-800 hover:bg-slate-900 text-white border-slate-700'
+                ? 'bg-white/80 hover:bg-white text-slate-800 border-slate-200'
+                : 'bg-white/60 hover:bg-white text-slate-700 border-slate-200'
             }`}
-            title="ตั้งค่าและซิงค์ Google Sheets"
+            title="ตั้งค่าและซิงค์ Google Sheets สำรอง"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-300" />
-            <span>{sheetUrl ? 'จัดการ/ซิงค์ Google Sheet' : 'เชื่อมต่อ Google Sheet'}</span>
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+            <span>{sheetUrl ? 'Google Sheet (สำรอง)' : 'Google Sheet'}</span>
           </button>
 
           {/* Export PDF Button (A4 Vertical) */}
@@ -660,6 +733,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         onClose={() => setIsPdfModalOpen(false)}
         bookings={filteredBookings}
         mentor={mentor}
+      />
+
+      {/* Supabase Cloud Database Manager Modal */}
+      <SupabaseManager
+        isOpen={isSupabaseModalOpen}
+        onClose={() => setIsSupabaseModalOpen(false)}
+        onConfigChanged={() => {
+          setIsSupabaseConnected(isSupabaseConfigured());
+          loadBookings(false);
+        }}
+        currentBookings={bookings}
       />
 
     </div>

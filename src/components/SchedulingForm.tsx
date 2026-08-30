@@ -11,6 +11,7 @@ import {
   SHEET_NAME_TITLE 
 } from '../services/googleSheetsService';
 import { getAccessToken, googleSignIn, initAuth } from '../services/authService';
+import { insertBookingToSupabase, isSupabaseConfigured } from '../services/supabaseClient';
 
 interface SchedulingFormProps {
   onBack: () => void;
@@ -122,7 +123,16 @@ export const SchedulingForm: React.FC<SchedulingFormProps> = ({
     };
 
     try {
-      // 1. Direct Google Sheets API append if token or sheet available
+      // 1. Primary: Save to Supabase Cloud Database (Real-time sync across all devices)
+      if (isSupabaseConfigured()) {
+        try {
+          await insertBookingToSupabase(submissionPayload);
+        } catch (sbErr) {
+          console.warn('Supabase insert warning:', sbErr);
+        }
+      }
+
+      // 2. Secondary: Direct Google Sheets API append if token or sheet available
       let token = await getAccessToken();
       let currentSheetId = localStorage.getItem('kapibarian_sheet_id');
 
@@ -141,7 +151,7 @@ export const SchedulingForm: React.FC<SchedulingFormProps> = ({
         }
       }
 
-      // 2. Send to Google Apps Script Web App if configured
+      // 3. Send to Google Apps Script Web App if configured
       const activeGasUrl = (gasUrl || localStorage.getItem('kapibarian_gas_url') || '').trim();
       if (activeGasUrl.startsWith('http')) {
         try {
@@ -156,15 +166,15 @@ export const SchedulingForm: React.FC<SchedulingFormProps> = ({
         } catch (e) {
           console.warn('GAS fetch warning:', e);
         }
-      } else if (!token) {
+      } else if (!token && !isSupabaseConfigured()) {
         await new Promise((resolve) => setTimeout(resolve, 600));
       }
 
-      // 3. Persist to local storage for user's offline history
+      // 4. Persist to local storage for user's offline history / instant cache
       const existingHistory = JSON.parse(localStorage.getItem('kapibarian_bookings') || '[]');
       localStorage.setItem('kapibarian_bookings', JSON.stringify([submissionPayload, ...existingHistory]));
 
-      // 4. Trigger success workflow
+      // 5. Trigger success workflow
       onSubmitSuccess(submissionPayload);
 
     } catch (err: any) {

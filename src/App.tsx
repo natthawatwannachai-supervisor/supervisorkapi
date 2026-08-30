@@ -12,6 +12,7 @@ import { AdminLogin } from './components/AdminLogin';
 import { AdminDashboard } from './components/AdminDashboard';
 import { SuccessModal } from './components/SuccessModal';
 import { Footer } from './components/Footer';
+import { isSupabaseConfigured, fetchBookingsFromSupabase } from './services/supabaseClient';
 
 // Default Mentor Info based on requirements
 const MENTOR_DATA: MentorInfo = {
@@ -42,12 +43,29 @@ export default function App() {
   const [bookingCount, setBookingCount] = useState<number>(0);
 
   useEffect(() => {
-    try {
-      const history = JSON.parse(localStorage.getItem('kapibarian_bookings') || '[]');
-      setBookingCount(history.length);
-    } catch {
-      setBookingCount(0);
-    }
+    const updateCount = async () => {
+      if (isSupabaseConfigured()) {
+        try {
+          const remote = await fetchBookingsFromSupabase();
+          if (remote && remote.length >= 0) {
+            setBookingCount(remote.length);
+            localStorage.setItem('kapibarian_bookings', JSON.stringify(remote));
+            return;
+          }
+        } catch {
+          // fallback to localStorage
+        }
+      }
+
+      try {
+        const history = JSON.parse(localStorage.getItem('kapibarian_bookings') || '[]');
+        setBookingCount(history.length);
+      } catch {
+        setBookingCount(0);
+      }
+    };
+
+    updateCount();
   }, [activePage, isSuccessModalOpen]);
 
   const handleFormSuccess = (booking: SupervisionBooking) => {
