@@ -1,0 +1,6 @@
+{
+  "name": "ตารางการนิเทศ ติดตาม การใช้ Kapibarian เพื่อพัฒนา RL และ CT ของนักเรียน",
+  "description": "ระบบลงเวลาในการรับการนิเทศ ติดตาม การใช้ Kapibarian (แพลตฟอร์มการเรียนรู้ ที่มุ่งเน้นการพัฒนาทักษะ RL และ CT) เพื่อพัฒนา Reading Literacy (RL) และ Critical Thinking (CT) การคิด วิเคราะห์ ของนักเรียน สพป.สุโขทัย เขต 2",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
