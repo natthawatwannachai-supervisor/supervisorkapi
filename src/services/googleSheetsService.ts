@@ -1,5 +1,7 @@
 import { SupervisionBooking } from '../types';
 
+export const DEFAULT_SPREADSHEET_ID = '1SQgj-cZi2l-OUWLU_wXW-fExa2rovghDs9uDDxRUThs';
+export const DEFAULT_SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1SQgj-cZi2l-OUWLU_wXW-fExa2rovghDs9uDDxRUThs/edit?usp=drivesdk';
 export const SHEET_NAME_TITLE = 'ข้อมูลการลงนิเทศ ติดตาม RL และ CT';
 export const TAB_NAME = 'บันทึกการนิเทศ';
 
@@ -24,6 +26,161 @@ export const HEADERS = [
   'มี Account Kapibarian ของนักเรียนแล้วหรือยัง',
   'อีเมลผู้บันทึกข้อมูล'
 ];
+
+export const GOOGLE_APPS_SCRIPT_CODE = `/**
+ * Google Apps Script สำหรับเชื่อมต่อระบบลงเวลานิเทศ Kapibarian
+ * เชื่อมต่อกับ Google Sheet: https://docs.google.com/spreadsheets/d/1SQgj-cZi2l-OUWLU_wXW-fExa2rovghDs9uDDxRUThs/edit
+ */
+const SPREADSHEET_ID = "${DEFAULT_SPREADSHEET_ID}";
+const TAB_NAME = "บันทึกการนิเทศ";
+
+function doGet(e) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    let sheet = ss.getSheetByName(TAB_NAME) || ss.getSheets()[0];
+    const data = sheet.getDataRange().getValues();
+    
+    if (data.length <= 1) {
+      return ContentService.createTextOutput(JSON.stringify({ bookings: [] }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    const headers = data[0];
+    const bookings = [];
+    
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      if (!r || r.every(cell => cell === '' || cell === null)) continue;
+      
+      bookings.push({
+        id: "gas-" + i + "-" + (r[0] ? new Date(r[0]).getTime() : Date.now()),
+        submittedAt: r[0] ? Utilities.formatDate(new Date(r[0]), "Asia/Bangkok", "d/M/yyyy, HH:mm:ss") : Utilities.formatDate(new Date(), "Asia/Bangkok", "d/M/yyyy, HH:mm:ss"),
+        sessionNumber: r[1] || "ครั้งที่ 1",
+        fullName: r[2] || "",
+        schoolName: r[3] || "",
+        subject: r[4] || "",
+        topic: r[5] || "",
+        supervisionDate: r[6] || "",
+        supervisionTime: r[7] || "",
+        classroom: r[8] || "",
+        studentCount: r[9] !== "" && !isNaN(r[9]) ? Number(r[9]) : "",
+        hasKapibarianAccount: r[10] || "มี"
+      });
+    }
+    
+    return ContentService.createTextOutput(JSON.stringify({ bookings: bookings }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ error: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doPost(e) {
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    let sheet = ss.getSheetByName(TAB_NAME);
+    
+    if (!sheet) {
+      sheet = ss.getSheets()[0];
+    }
+    
+    // If sheet is totally empty, write headers
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow([
+        'ประทับเวลา (Timestamp)',
+        'รอบการนิเทศ',
+        'ชื่อ-นามสกุล ครูผู้สอน',
+        'ชื่อโรงเรียน',
+        'กลุ่มสาระการเรียนรู้ / รายวิชา',
+        'เรื่อง / หัวข้อ / กิจกรรมที่สอน',
+        'วันที่รับการนิเทศ',
+        'ช่วงเวลาที่นัดหมาย',
+        'ระดับชั้นที่สอน',
+        'จำนวนนักเรียน (คน)',
+        'มี Account Kapibarian ของนักเรียนแล้วหรือยัง',
+        'อีเมลผู้บันทึกข้อมูล'
+      ]);
+    }
+    
+    const payload = JSON.parse(e.postData.contents);
+    const nowStr = Utilities.formatDate(new Date(), "Asia/Bangkok", "d/M/yyyy, HH:mm:ss");
+    
+    sheet.appendRow([
+      payload.submittedAt || nowStr,
+      payload.sessionNumber || "",
+      payload.fullName || "",
+      payload.schoolName || "",
+      payload.subject || "",
+      payload.topic || "",
+      payload.supervisionDate || "",
+      payload.supervisionTime || "",
+      payload.classroom || "",
+      payload.studentCount || "",
+      payload.hasKapibarianAccount || "มี",
+      "-"
+    ]);
+    
+    return ContentService.createTextOutput(JSON.stringify({ success: true, message: "บันทึกข้อมูลเรียบร้อยแล้ว" }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ success: false, error: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+`;
+
+/**
+ * Checks if a row or booking object represents a table header row rather than an actual user submission.
+ */
+export function isHeaderRow(row: (string | null | undefined)[] | Partial<SupervisionBooking>): boolean {
+  if (!row) return true;
+
+  if (Array.isArray(row)) {
+    const text = row.map(c => (c || '').toString().trim().toLowerCase()).join(' ');
+    if (!text || text.length === 0) return true; // empty row
+    return (
+      text.includes('ประทับเวลา') ||
+      text.includes('timestamp') ||
+      text.includes('รอบการนิเทศ') ||
+      text.includes('ชื่อ-นามสกุล') ||
+      text.includes('ครูผู้สอน') ||
+      text.includes('ชื่อโรงเรียน') ||
+      text.includes('กลุ่มสาระ') ||
+      text.includes('เรื่อง / หัวข้อ') ||
+      text.includes('วันที่รับการนิเทศ') ||
+      text.includes('ช่วงเวลาที่นัดหมาย') ||
+      text.includes('ระดับชั้นที่สอน') ||
+      text.includes('account kapibarian')
+    );
+  }
+
+  const fullName = (row.fullName || '').trim().toLowerCase();
+  const sessionNumber = (row.sessionNumber || '').trim().toLowerCase();
+  const schoolName = (row.schoolName || '').trim().toLowerCase();
+  const submittedAt = (row.submittedAt || '').trim().toLowerCase();
+  const subject = (row.subject || '').trim().toLowerCase();
+  const topic = (row.topic || '').trim().toLowerCase();
+  const classroom = (row.classroom || '').trim().toLowerCase();
+
+  // If fields match the column header definitions
+  if (
+    fullName.includes('ชื่อ-นามสกุล') ||
+    fullName.includes('ครูผู้สอน') ||
+    schoolName.includes('ชื่อโรงเรียน') ||
+    sessionNumber.includes('รอบการนิเทศ') ||
+    submittedAt.includes('ประทับเวลา') ||
+    submittedAt.includes('timestamp') ||
+    subject.includes('กลุ่มสาระการเรียนรู้') ||
+    subject.includes('รายวิชา') ||
+    topic.includes('เรื่อง / หัวข้อ') ||
+    classroom.includes('ระดับชั้นที่สอน')
+  ) {
+    return true;
+  }
+
+  return false;
+}
 
 /**
  * Extracts clean Google Spreadsheet ID from any URL or raw ID string
@@ -332,8 +489,8 @@ export async function fetchBookingsFromGoogleSheet(
   const rows: string[][] = data.values || [];
 
   return rows
-    .filter((r) => r.some((c) => c && c.trim().length > 0))
-    .map((r, idx) => ({
+    .filter((r) => r.some((c) => c && c.trim().length > 0) && !isHeaderRow(r))
+    .map((r, idx): SupervisionBooking => ({
       id: `gsheet-${idx}-${Date.now()}`,
       submittedAt: r[0] || '',
       sessionNumber: (r[1] as any) || 'ครั้งที่ 1',
@@ -344,9 +501,10 @@ export async function fetchBookingsFromGoogleSheet(
       supervisionDate: r[6] || '',
       supervisionTime: r[7] || '',
       classroom: r[8] || '',
-      studentCount: r[9] && !isNaN(Number(r[9])) ? Number(r[9]) : '',
+      studentCount: r[9] !== '' && !isNaN(Number(r[9])) ? Number(r[9]) : '',
       hasKapibarianAccount: (r[10] as any) || 'มี',
-    }));
+    }))
+    .filter((b) => !isHeaderRow(b));
 }
 
 /**
@@ -417,10 +575,10 @@ export async function fetchBookingsFromAnySource(params?: {
   gasUrl?: string | null;
   accessToken?: string | null;
 }): Promise<{ bookings: SupervisionBooking[]; source: string; error?: string }> {
-  const currentSheetInput = params?.sheetIdOrUrl || localStorage.getItem('kapibarian_sheet_url') || localStorage.getItem('kapibarian_sheet_id');
+  const currentSheetInput = params?.sheetIdOrUrl || localStorage.getItem('kapibarian_sheet_url') || localStorage.getItem('kapibarian_sheet_id') || DEFAULT_SPREADSHEET_ID;
   const currentGasUrl = params?.gasUrl || localStorage.getItem('kapibarian_gas_url');
   const currentToken = params?.accessToken || localStorage.getItem('kapibarian_oauth_token');
-  const sId = currentSheetInput ? extractSpreadsheetId(currentSheetInput) : null;
+  const sId = currentSheetInput ? extractSpreadsheetId(currentSheetInput) : DEFAULT_SPREADSHEET_ID;
 
   // 1. Try Google Apps Script Web App
   if (currentGasUrl && currentGasUrl.trim().startsWith('http')) {
@@ -429,7 +587,10 @@ export async function fetchBookingsFromAnySource(params?: {
       if (res.ok) {
         const data = await res.json();
         if (data && Array.isArray(data.bookings) && data.bookings.length > 0) {
-          return { bookings: data.bookings, source: 'Google Apps Script' };
+          const cleaned = data.bookings.filter((b: SupervisionBooking) => !isHeaderRow(b));
+          if (cleaned.length > 0) {
+            return { bookings: cleaned, source: 'Google Apps Script' };
+          }
         }
       }
     } catch (gasErr) {
@@ -457,8 +618,9 @@ export async function fetchBookingsFromAnySource(params?: {
               );
               
               if (!cells.some((v: string) => v.trim().length > 0)) return;
+              if (isHeaderRow(cells)) return;
 
-              items.push({
+              const bookingItem: SupervisionBooking = {
                 id: `gviz-${index}-${Date.now()}`,
                 submittedAt: cells[0] || '',
                 sessionNumber: (cells[1] as any) || 'ครั้งที่ 1',
@@ -471,7 +633,11 @@ export async function fetchBookingsFromAnySource(params?: {
                 classroom: cells[8] || '',
                 studentCount: cells[9] !== '' && !isNaN(Number(cells[9])) ? Number(cells[9]) : '',
                 hasKapibarianAccount: (cells[10] as any) || 'มี',
-              });
+              };
+
+              if (!isHeaderRow(bookingItem)) {
+                items.push(bookingItem);
+              }
             });
 
             if (items.length > 0) {
@@ -493,10 +659,12 @@ export async function fetchBookingsFromAnySource(params?: {
         const lines = parseCSV(csvText);
         if (lines.length > 1) {
           const items: SupervisionBooking[] = [];
-          for (let i = 1; i < lines.length; i++) {
+          for (let i = 0; i < lines.length; i++) {
             const cells = lines[i];
             if (!cells || cells.length < 2 || !cells.some((c) => c.trim())) continue;
-            items.push({
+            if (isHeaderRow(cells)) continue;
+
+            const bookingItem: SupervisionBooking = {
               id: `csv-${i}-${Date.now()}`,
               submittedAt: cells[0] || '',
               sessionNumber: (cells[1] as any) || 'ครั้งที่ 1',
@@ -509,7 +677,11 @@ export async function fetchBookingsFromAnySource(params?: {
               classroom: cells[8] || '',
               studentCount: cells[9] !== '' && !isNaN(Number(cells[9])) ? Number(cells[9]) : '',
               hasKapibarianAccount: (cells[10] as any) || 'มี',
-            });
+            };
+
+            if (!isHeaderRow(bookingItem)) {
+              items.push(bookingItem);
+            }
           }
           if (items.length > 0) {
             return { bookings: items, source: 'Google Sheet (CSV Export)' };
@@ -526,7 +698,10 @@ export async function fetchBookingsFromAnySource(params?: {
     try {
       const sheetBookings = await fetchBookingsFromGoogleSheet(currentToken, sId);
       if (sheetBookings && sheetBookings.length > 0) {
-        return { bookings: sheetBookings, source: 'Google Sheets API (OAuth)' };
+        const cleaned = sheetBookings.filter((b) => !isHeaderRow(b));
+        if (cleaned.length > 0) {
+          return { bookings: cleaned, source: 'Google Sheets API (OAuth)' };
+        }
       }
     } catch (oauthErr: any) {
       console.warn('OAuth Sheets API fetch attempt failed:', oauthErr);

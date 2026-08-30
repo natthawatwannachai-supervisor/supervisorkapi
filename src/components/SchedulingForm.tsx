@@ -2,16 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { 
   ArrowLeft, Calendar, Clock, School, User, BookOpen, 
   Sparkles, Users, HelpCircle, Send, CheckCircle2, AlertCircle, Loader2,
-  FileSpreadsheet, ExternalLink, Database
+  FileSpreadsheet, ExternalLink
 } from 'lucide-react';
 import { SupervisionBooking } from '../types';
 import { 
   appendBookingToGoogleSheet, 
   getOrCreateSupervisionSheet, 
-  SHEET_NAME_TITLE 
+  SHEET_NAME_TITLE,
+  DEFAULT_SPREADSHEET_ID,
+  DEFAULT_SPREADSHEET_URL
 } from '../services/googleSheetsService';
 import { getAccessToken, googleSignIn, initAuth } from '../services/authService';
-import { insertBookingToSupabase, isSupabaseConfigured } from '../services/supabaseClient';
 
 interface SchedulingFormProps {
   onBack: () => void;
@@ -123,18 +124,9 @@ export const SchedulingForm: React.FC<SchedulingFormProps> = ({
     };
 
     try {
-      // 1. Primary: Save to Supabase Cloud Database (Real-time sync across all devices)
-      if (isSupabaseConfigured()) {
-        try {
-          await insertBookingToSupabase(submissionPayload);
-        } catch (sbErr) {
-          console.warn('Supabase insert warning:', sbErr);
-        }
-      }
-
-      // 2. Secondary: Direct Google Sheets API append if token or sheet available
+      // 1. Direct Google Sheets API append if token or sheet available
       let token = await getAccessToken();
-      let currentSheetId = localStorage.getItem('kapibarian_sheet_id');
+      let currentSheetId = localStorage.getItem('kapibarian_sheet_id') || DEFAULT_SPREADSHEET_ID;
 
       if (token) {
         try {
@@ -151,7 +143,7 @@ export const SchedulingForm: React.FC<SchedulingFormProps> = ({
         }
       }
 
-      // 3. Send to Google Apps Script Web App if configured
+      // 2. Send to Google Apps Script Web App if configured
       const activeGasUrl = (gasUrl || localStorage.getItem('kapibarian_gas_url') || '').trim();
       if (activeGasUrl.startsWith('http')) {
         try {
@@ -166,15 +158,15 @@ export const SchedulingForm: React.FC<SchedulingFormProps> = ({
         } catch (e) {
           console.warn('GAS fetch warning:', e);
         }
-      } else if (!token && !isSupabaseConfigured()) {
-        await new Promise((resolve) => setTimeout(resolve, 600));
+      } else if (!token) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
       }
 
-      // 4. Persist to local storage for user's offline history / instant cache
+      // 3. Persist to local storage for user's offline history / instant cache
       const existingHistory = JSON.parse(localStorage.getItem('kapibarian_bookings') || '[]');
       localStorage.setItem('kapibarian_bookings', JSON.stringify([submissionPayload, ...existingHistory]));
 
-      // 5. Trigger success workflow
+      // 4. Trigger success workflow
       onSubmitSuccess(submissionPayload);
 
     } catch (err: any) {

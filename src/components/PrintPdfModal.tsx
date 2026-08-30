@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { SupervisionBooking, MentorInfo } from '../types';
 import { KapibarianLogo, KAPIBARIAN_LOGO_SVG_DATA_URI } from './KapibarianLogo';
+import { isHeaderRow } from '../services/googleSheetsService';
 
 interface PrintPdfModalProps {
   isOpen: boolean;
@@ -15,9 +16,10 @@ interface PrintPdfModalProps {
 export const PrintPdfModal: React.FC<PrintPdfModalProps> = ({
   isOpen,
   onClose,
-  bookings,
+  bookings: rawBookings,
   mentor,
 }) => {
+  const bookings = (rawBookings || []).filter((b) => !isHeaderRow(b));
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);

@@ -12,7 +12,7 @@ import { AdminLogin } from './components/AdminLogin';
 import { AdminDashboard } from './components/AdminDashboard';
 import { SuccessModal } from './components/SuccessModal';
 import { Footer } from './components/Footer';
-import { isSupabaseConfigured, fetchBookingsFromSupabase } from './services/supabaseClient';
+import { fetchBookingsFromAnySource, DEFAULT_SPREADSHEET_ID, isHeaderRow } from './services/googleSheetsService';
 
 // Default Mentor Info based on requirements
 const MENTOR_DATA: MentorInfo = {
@@ -44,22 +44,24 @@ export default function App() {
 
   useEffect(() => {
     const updateCount = async () => {
-      if (isSupabaseConfigured()) {
-        try {
-          const remote = await fetchBookingsFromSupabase();
-          if (remote && remote.length >= 0) {
-            setBookingCount(remote.length);
-            localStorage.setItem('kapibarian_bookings', JSON.stringify(remote));
-            return;
-          }
-        } catch {
-          // fallback to localStorage
+      try {
+        const sheetRes = await fetchBookingsFromAnySource({
+          sheetIdOrUrl: localStorage.getItem('kapibarian_sheet_id') || DEFAULT_SPREADSHEET_ID
+        });
+        if (sheetRes.bookings && sheetRes.bookings.length > 0) {
+          const cleaned = sheetRes.bookings.filter((b) => !isHeaderRow(b));
+          setBookingCount(cleaned.length);
+          localStorage.setItem('kapibarian_bookings', JSON.stringify(cleaned));
+          return;
         }
+      } catch {
+        // fallback to localStorage
       }
 
       try {
-        const history = JSON.parse(localStorage.getItem('kapibarian_bookings') || '[]');
-        setBookingCount(history.length);
+        const history: SupervisionBooking[] = JSON.parse(localStorage.getItem('kapibarian_bookings') || '[]');
+        const cleaned = history.filter((b) => !isHeaderRow(b));
+        setBookingCount(cleaned.length);
       } catch {
         setBookingCount(0);
       }

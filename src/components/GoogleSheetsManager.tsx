@@ -11,7 +11,10 @@ import {
   SheetInfo,
   extractSpreadsheetId,
   fetchBookingsFromAnySource,
-  overwriteAllBookingsInGoogleSheet
+  overwriteAllBookingsInGoogleSheet,
+  DEFAULT_SPREADSHEET_ID,
+  DEFAULT_SPREADSHEET_URL,
+  GOOGLE_APPS_SCRIPT_CODE
 } from '../services/googleSheetsService';
 import { googleSignIn, getAccessToken, logout, initAuth } from '../services/authService';
 import { SupervisionBooking } from '../types';
@@ -29,10 +32,11 @@ export const GoogleSheetsManager: React.FC<GoogleSheetsManagerProps> = ({
 }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [copiedScript, setCopiedScript] = useState(false);
   
-  // Sheet Link or ID
+  // Sheet Link or ID - default to requested Google Sheet
   const [sheetInput, setSheetInput] = useState<string>(() => {
-    return localStorage.getItem('kapibarian_sheet_url') || localStorage.getItem('kapibarian_sheet_id') || '';
+    return localStorage.getItem('kapibarian_sheet_url') || localStorage.getItem('kapibarian_sheet_id') || DEFAULT_SPREADSHEET_URL;
   });
 
   // Google Apps Script URL
@@ -41,12 +45,9 @@ export const GoogleSheetsManager: React.FC<GoogleSheetsManagerProps> = ({
   });
 
   const [sheetInfo, setSheetInfo] = useState<SheetInfo | null>(() => {
-    const savedId = localStorage.getItem('kapibarian_sheet_id');
-    const savedUrl = localStorage.getItem('kapibarian_sheet_url');
-    if (savedId && savedUrl) {
-      return { id: savedId, url: savedUrl, name: SHEET_NAME_TITLE };
-    }
-    return null;
+    const savedId = localStorage.getItem('kapibarian_sheet_id') || DEFAULT_SPREADSHEET_ID;
+    const savedUrl = localStorage.getItem('kapibarian_sheet_url') || DEFAULT_SPREADSHEET_URL;
+    return { id: savedId, url: savedUrl, name: SHEET_NAME_TITLE };
   });
 
   const [isLoading, setIsLoading] = useState(false);
